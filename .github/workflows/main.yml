@@ -31,6 +31,8 @@ jobs:
           tar -xjf renpy-6.99.12.4-sdk.tar.bz2
           wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-rapt.zip
           unzip -q renpy-6.99.12.4-rapt.zip -d renpy-6.99.12.4-sdk/
+          # Копируем стандартную библиотеку Python 2.7 внутрь PYTHONHOME
+          cp -rn renpy-6.99.12.4-sdk/lib/pythonlib2.7/. renpy-6.99.12.4-sdk/lib/linux-x86_64/lib/python2.7/
 
       - name: Download assets archive from GitHub Releases
         env:
