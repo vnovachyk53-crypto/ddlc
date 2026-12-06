@@ -123,13 +123,23 @@ jobs:
             cp icon.png project/icon.png
           fi
 
-      - name: Download Ren'Py 6.99.12.4 SDK & RAPT
+      - name: Download & patch Ren'Py 6.99.12.4 SDK & RAPT
         run: |
           wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-sdk.tar.bz2
           tar -xjf renpy-6.99.12.4-sdk.tar.bz2
           mv renpy-6.99.12.4-sdk renpy-sdk
           wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-rapt.zip
           unzip -q renpy-6.99.12.4-rapt.zip -d renpy-sdk/
+
+          # Фікс бага Ren'Py 6.99.12.4 RAPT (UnboundLocalError: public_dir)
+          python3 -c '
+          import re
+          p = "renpy-sdk/rapt/buildlib/rapt/build.py"
+          txt = open(p, "r").read()
+          txt, n = re.subn(r"^(def build\([^\)]*\):\s*\n)", r"\1    public_dir = None\n", txt, count=1, flags=re.M)
+          assert n == 1, "Failed to patch build.py"
+          open(p, "w").write(txt)
+          '
 
       - name: Install Android SDK via RAPT & build release APK
         run: |
@@ -138,8 +148,6 @@ jobs:
             -alias android -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android \
             -dname "CN=DDLCMod, OU=Dev, O=Vanya, L=Rivne, S=Rivne, C=UA"
-
-          printf "\nkey.store=android.keystore\nkey.alias=android\nkey.store.password=android\nkey.alias.password=android\n" >> local.properties
 
           expect -c '
             set timeout 900
@@ -154,6 +162,8 @@ jobs:
             catch wait result
             exit [lindex $result 3]
           '
+
+          printf "\nkey.store=android.keystore\nkey.alias=android\nkey.store.password=android\nkey.alias.password=android\n" >> local.properties
 
           ../lib/linux-x86_64/renpy -O android.py build ../../project release
 
