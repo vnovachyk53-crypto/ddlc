@@ -1,4 +1,4 @@
-name: Build DDLC Mod APK (Ren'Py 6.99.12.4)
+name: Build DDLC Mod APK from Archive (Ren'Py 6.99.12.4)
 
 on:
   push:
@@ -13,25 +13,112 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Verify and clean game directory
-        run: |
-          if [ ! -d "game" ]; then
-            echo "ERROR: Папка game/ не найдена в корне репозитория!"
-            exit 1
-          fi
-          rm -rf game/saves game/cache game/enable_console.rpy game/*.rpyc
-
       - name: Setup Java 8 (required for Ren'Py 6.99.12 RAPT)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '8'
 
-      - name: Install 32-bit compatibility libraries
+      - name: Install 32-bit compatibility libraries & tools
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
           sudo apt-get install -y libc6:i386 libncurses5:i386 libstdc++6:i386 zlib1g:i386 libbz2-1.0:i386 unzip expect wget
+
+      - name: Unpack archive(s) and assemble project/game
+        run: |
+          mkdir -p _extracted project/game
+
+          # Розпаковуємо всі .zip архіви в корені репо (основний архів гри)
+          shopt -s nullglob
+          ZIPS=(*.zip)
+          if [ ${#ZIPS[@]} -eq 0 ] && [ ! -d "game" ]; then
+            echo "ERROR: У корені репозиторію не знайдено жодного .zip архіву або папки game/!"
+            exit 1
+          fi
+
+          for z in "${ZIPS[@]}"; do
+            if [ "$z" != "ddlc_mod_android_ready.zip" ]; then
+              echo "Unpacking $z..."
+              unzip -qo "$z" -d _extracted/
+            fi
+          done
+
+          # Якщо в репо вже є розпакована папка game/ — беремо її
+          if [ -d "game" ]; then
+            cp -rf game/* project/game/
+          else
+            # Шукаємо папку game всередині розпакованого архіву (напр. game/ або dokidoki2/game/)
+            FOUND_GAME=$(find _extracted -type d -name "game" | head -n 1)
+            if [ -n "$FOUND_GAME" ]; then
+              echo "Found game directory at: $FOUND_GAME"
+              cp -rf "$FOUND_GAME"/* project/game/
+            else
+              # Якщо архів містить файли гри напряму без папки game/
+              FIRST_RPY_OR_RPA=$(find _extracted -type f \( -name "*.rpa" -o -name "*.rpy" \) | head -n 1)
+              if [ -n "$FIRST_RPY_OR_RPA" ]; then
+                SRC_DIR=$(dirname "$FIRST_RPY_OR_RPA")
+                echo "Found game files directly at: $SRC_DIR"
+                cp -rf "$SRC_DIR"/* project/game/
+              else
+                echo "ERROR: Всередині архіву не знайдено папку game/ або файли гри (.rpa/.rpy)!"
+                exit 1
+              fi
+            fi
+          fi
+
+          # Якщо поруч у репо лежить ddlc_mod_android_ready.zip — накатуємо фікси поверх
+          if [ -f "ddlc_mod_android_ready.zip" ]; then
+            echo "Applying ddlc_mod_android_ready.zip patches..."
+            unzip -qo ddlc_mod_android_ready.zip -d _patch/
+            if [ -d "_patch/game" ]; then
+              cp -rf _patch/game/* project/game/
+            fi
+            if [ -f "_patch/.android.json" ] && [ ! -f ".android.json" ]; then
+              cp -f _patch/.android.json .android.json
+            fi
+          fi
+
+          # Чистимо кеш, збереження, консоль і старі скомпільовані .rpyc
+          rm -rf project/game/saves project/game/cache project/game/enable_console.rpy project/game/*.rpyc
+
+          # Перевіряємо або генеруємо .android.json
+          if [ -f ".android.json" ]; then
+            cp .android.json project/.android.json
+          else
+            FOUND_JSON=$(find _extracted -name ".android.json" | head -n 1)
+            if [ -n "$FOUND_JSON" ]; then
+              cp "$FOUND_JSON" project/.android.json
+            else
+              cat << 'EOF' > project/.android.json
+          {
+            "package": "com.vanya.ddlc.tuktuk",
+            "name": "DDLC: Литературный клуб",
+            "icon_name": "DDLC Mod",
+            "version": "1.1.2",
+            "numeric_version": 112,
+            "orientation": "sensorLandscape",
+            "permissions": ["VIBRATE"],
+            "include_pil": false,
+            "include_sqlite": false,
+            "layout": null,
+            "source": false,
+            "expansion": false,
+            "google_play_key": null,
+            "google_play_salt": null,
+            "store": "none",
+            "update_always": true
+          }
+          EOF
+            fi
+          fi
+
+          if [ -f "icon.png" ]; then
+            cp icon.png project/icon.png
+          fi
+
+          echo "Prepared project/game contents:"
+          ls -la project/game | head -n 30
 
       - name: Download Ren'Py 6.99.12.4 SDK & RAPT
         run: |
@@ -41,13 +128,6 @@ jobs:
           wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-rapt.zip
           unzip -q renpy-6.99.12.4-rapt.zip -d renpy-sdk/
 
-      - name: Assemble project directory
-        run: |
-          mkdir -p project
-          cp -r game project/game
-          cp .android.json project/.android.json
-          if [ -f icon.png ]; then cp icon.png project/icon.png; fi
-
       - name: Generate release keystore & build APK via RAPT
         run: |
           cd renpy-sdk
@@ -56,7 +136,7 @@ jobs:
             -storepass android -keypass android \
             -dname "CN=DDLCMod, OU=Dev, O=Vanya, L=Rivne, S=Rivne, C=UA"
 
-          printf "key.store=android.keystore\nkey.alias=android\nkey.store.password=android\nkey.alias.password=android\n" > rapt/local.properties
+          printf "\nkey.store=android.keystore\nkey.alias=android\nkey.store.password=android\nkey.alias.password=android\n" >> rapt/local.properties
 
           expect -c '
             set timeout 900
