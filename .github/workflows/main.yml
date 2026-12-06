@@ -157,8 +157,7 @@ jobs:
           apktool d -f -s "$RAW_APK" -o unpacked_apk
 
           # 2. Піднімаємо targetSdkVersion до 28 в apktool.yml
-          sed -i "s/targetSdkVersion: '[0-9]*'/targetSdkVersion: '28'/g" unpacked_apk/apktool.yml
-          sed -i 's/targetSdkVersion: [0-9]*/targetSdkVersion: 28/g' unpacked_apk/apktool.yml
+          sed -i "s/targetSdkVersion:.*/targetSdkVersion: '28'/g" unpacked_apk/apktool.yml
 
           # 3. Дублюємо lib/armeabi у lib/armeabi-v7a для сучасних процесорів
           if [ -d "unpacked_apk/lib/armeabi" ] && [ ! -d "unpacked_apk/lib/armeabi-v7a" ]; then
