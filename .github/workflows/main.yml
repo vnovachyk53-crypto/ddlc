@@ -46,6 +46,54 @@ jobs:
           mkdir -p _extracted project/game
 
           if [ -f "dokidoki2.zip" ]; then
+name: Build DDLC Mod APK (Release Archive)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download dokidoki2.zip from GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f "dokidoki2.zip" ] && [ ! -f "dokidoki2.zip.001" ]; then
+            TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
+            if [ -z "$TAG" ]; then
+              echo "ERROR: Релізів не знайдено! Завантаж dokidoki2.zip у розділ Releases."
+              exit 1
+            fi
+            echo "Downloading archives from release $TAG..."
+            gh release download "$TAG" --pattern "*.zip" --skip-existing
+          fi
+
+      - name: Setup Java 8 (required for Ren'Py 6.99.12 RAPT)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '8'
+
+      - name: Install 32-bit compatibility libraries & tools
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y libc6:i386 libncurses5:i386 libstdc++6:i386 zlib1g:i386 libbz2-1.0:i386 unzip p7zip-full expect wget
+
+      - name: Unpack dokidoki2.zip and assemble project/game
+        run: |
+          mkdir -p _extracted project/game
+
+          if [ -f "dokidoki2.zip" ]; then
             echo "Unpacking dokidoki2.zip..."
             unzip -qo dokidoki2.zip -d _extracted/
           elif [ -f "dokidoki2.zip.001" ]; then
@@ -131,15 +179,14 @@ jobs:
           wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-rapt.zip
           unzip -q renpy-6.99.12.4-rapt.zip -d renpy-sdk/
 
-          # Фікс усіх трьох змінних RAPT (public_dir, assets_dir, private_dir)
-          python3 -c '
+          python3 - << 'EOF'
           import re
           p = "renpy-sdk/rapt/buildlib/rapt/build.py"
           txt = open(p, "r").read()
           txt, n = re.subn(r"^(def build\([^\)]*\):\s*\n)", r"\1    public_dir = None\n    assets_dir = None\n    private_dir = None\n", txt, count=1, flags=re.M)
           assert n == 1, "Failed to patch build.py"
           open(p, "w").write(txt)
-          '
+          EOF
 
       - name: Install Android SDK via RAPT & build release APK
         run: |
@@ -147,4 +194,4 @@ jobs:
           keytool -genkey -v -keystore android.keystore \
             -alias android -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android \
-            -dname "CN=DDLCMod, OU=Dev, O=Vanya, L=Rivne, S=Rivne, C
+            -dname "CN=DDLCMod, OU=Dev, O=Vanya, L=Rivne
