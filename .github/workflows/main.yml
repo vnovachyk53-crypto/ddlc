@@ -142,6 +142,7 @@ jobs:
 
       - name: Install Android SDK via RAPT & build release APK
         run: |
+          export PYTHONPATH="$(pwd)/renpy-sdk/lib/pythonlib2.7"
           cd renpy-sdk/rapt
           keytool -genkey -v -keystore android.keystore \
             -alias android -keyalg RSA -keysize 2048 -validity 10000 \
