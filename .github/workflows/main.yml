@@ -19,11 +19,11 @@ jobs:
           distribution: 'temurin'
           java-version: '8'
 
-      - name: Install 32-bit libraries & Python 2.7 stdlib
+      - name: Install 32-bit libraries, Python 2.7 stdlib & apktool
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y libc6:i386 libncurses5:i386 libstdc++6:i386 lib32z1 unzip wget ant python2.7
+          sudo apt-get install -y libc6:i386 libncurses5:i386 libstdc++6:i386 lib32z1 unzip wget ant python2.7 apktool
 
       - name: Download Ren'Py 6.99.12.4 SDK & RAPT
         run: |
@@ -83,9 +83,6 @@ jobs:
 
           cd "$SDK_DIR/rapt"
 
-          # Повышаем targetSdkVersion в шаблоне RAPT для совместимости с Android 14/15/16
-          find templates -name "AndroidManifest.tmpl.xml" -exec sed -i 's/android:targetSdkVersion="[0-9]*"/android:targetSdkVersion="28"/g' {} +
-
           keytool -genkey -v -keystore android.keystore \
             -alias android -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android \
@@ -138,14 +135,11 @@ jobs:
           cd "$SDK_DIR/rapt"
           "$SDK_DIR/lib/linux-x86_64/python" -O android.py build "$PROJECT_DIR" release
 
-      - name: Zipalign & sign APK with v2/v3 signature for modern Android
+      - name: Patch manifest, ABI & sign APK for modern Android
         run: |
           set -e
           BUILD_TOOLS=$(ls -d /usr/local/lib/android/sdk/build-tools/* | sort -V | tail -n 1)
           echo "Using build-tools: $BUILD_TOOLS"
-
-          echo "=== Searching for generated APKs ==="
-          find . -name "*.apk"
 
           RAW_APK=$(find . -name "*release*.apk" ! -path "./output/*" | head -n 1)
           if [ -z "$RAW_APK" ]; then
@@ -158,8 +152,23 @@ jobs:
           fi
 
           echo "Found RAW_APK: $RAW_APK"
+
+          # 1. Розпаковуємо APK для правки targetSdkVersion та ABI
+          apktool d -f -s "$RAW_APK" -o unpacked_apk
+
+          # 2. Піднімаємо targetSdkVersion до 28 в apktool.yml
+          sed -i "s/targetSdkVersion: '[0-9]*'/targetSdkVersion: '28'/g" unpacked_apk/apktool.yml
+          sed -i 's/targetSdkVersion: [0-9]*/targetSdkVersion: 28/g' unpacked_apk/apktool.yml
+
+          # 3. Дублюємо lib/armeabi у lib/armeabi-v7a для сучасних процесорів
+          if [ -d "unpacked_apk/lib/armeabi" ] && [ ! -d "unpacked_apk/lib/armeabi-v7a" ]; then
+            cp -r unpacked_apk/lib/armeabi unpacked_apk/lib/armeabi-v7a
+          fi
+
+          # 4. Збираємо назад, вирівнюємо та підписуємо v2/v3
           mkdir -p output
-          "$BUILD_TOOLS/zipalign" -f -v 4 "$RAW_APK" output/aligned.apk
+          apktool b unpacked_apk -o output/unsigned.apk
+          "$BUILD_TOOLS/zipalign" -f -v 4 output/unsigned.apk output/aligned.apk
 
           "$BUILD_TOOLS/apksigner" sign \
             --ks renpy-6.99.12.4-sdk/rapt/android.keystore \
@@ -172,7 +181,7 @@ jobs:
             --out output/DDLC-Remake-signed.apk \
             output/aligned.apk
 
-          rm -f output/aligned.apk
+          rm -f output/unsigned.apk output/aligned.apk
           "$BUILD_TOOLS/apksigner" verify --verbose output/DDLC-Remake-signed.apk
           ls -lh output/
 
