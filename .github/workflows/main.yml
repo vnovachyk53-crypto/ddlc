@@ -83,60 +83,10 @@ jobs:
 
           cd "$SDK_DIR/rapt"
 
+          # Повышаем targetSdkVersion в шаблоне RAPT для совместимости с Android 14/15/16
+          find templates -name "AndroidManifest.tmpl.xml" -exec sed -i 's/android:targetSdkVersion="[0-9]*"/android:targetSdkVersion="28"/g' {} +
+
           keytool -genkey -v -keystore android.keystore \
             -alias android -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android \
             -dname "CN=DDLC, OU=Mod, O=DDLC, L=Rivne, S=Rivne, C=UA"
-
-          cat << 'EOF' >> local.properties
-          key.store=android.keystore
-          key.alias=android
-          key.store.password=android
-          key.alias.password=android
-          EOF
-          cp local.properties ant.properties
-
-          (yes || true) | "$SDK_DIR/lib/linux-x86_64/python" -O android.py installsdk
-
-      - name: Create .android.json config
-        run: |
-          cat << 'EOF' > project/.android.json
-          {
-            "package": "com.ddlc.remake",
-            "name": "DDLC Remake",
-            "icon_name": "DDLC Remake",
-            "version": "1.0",
-            "numeric_version": "1",
-            "orientation": "sensorLandscape",
-            "expansion": false,
-            "google_play_key": null,
-            "google_play_salt": null,
-            "store": "none",
-            "permissions": ["VIBRATE"],
-            "include_pil": false,
-            "include_sqlite": false,
-            "layout": "internal",
-            "source": false
-          }
-          EOF
-
-      - name: Build Android APK
-        run: |
-          PROJECT_DIR="$PWD/project"
-          SDK_DIR="$PWD/renpy-6.99.12.4-sdk"
-          RAPT_BUILDLIB=$(dirname "$(dirname "$(find "$SDK_DIR/rapt" -name "interface.py" | head -n 1)")")
-
-          export PYTHONOPTIMIZE=1
-          export PYTHONHOME="$SDK_DIR/lib/linux-x86_64"
-          export PYTHONPATH="$RAPT_BUILDLIB:$SDK_DIR:$SDK_DIR/lib/pythonlib2.7:$SDK_DIR/lib/linux-x86_64/lib/python2.7"
-          export LD_LIBRARY_PATH="$SDK_DIR/lib/linux-x86_64"
-          export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
-
-          cd "$SDK_DIR/rapt"
-          "$SDK_DIR/lib/linux-x86_64/python" -O android.py build "$PROJECT_DIR" release
-
-      - name: Upload compiled APK
-        uses: actions/upload-artifact@v4
-        with:
-          name: DDLC-Remake-APK
-          path: renpy-6.99.12.4-sdk/rapt/bin/*.apk
