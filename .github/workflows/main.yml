@@ -53,20 +53,16 @@ jobs:
             7z x -y dokidoki2.zip.001 -o_extracted/ >/dev/null
           else
             echo "ERROR: Файл dokidoki2.zip не знайдено!"
-            ls -la
             exit 1
           fi
 
-          # Знаходимо папку game/ всередині dokidoki2.zip (чи то game/, чи dokidoki2/game/)
           FOUND_GAME=$(find _extracted -type d -name "game" | head -n 1)
           if [ -n "$FOUND_GAME" ]; then
-            echo "Found game directory at: $FOUND_GAME"
             cp -rf "$FOUND_GAME"/* project/game/
           else
             FIRST_RPY_OR_RPA=$(find _extracted -type f \( -name "*.rpa" -o -name "*.rpy" \) | head -n 1)
             if [ -n "$FIRST_RPY_OR_RPA" ]; then
               SRC_DIR=$(dirname "$FIRST_RPY_OR_RPA")
-              echo "Found game files directly at: $SRC_DIR"
               cp -rf "$SRC_DIR"/* project/game/
             else
               echo "ERROR: Всередині dokidoki2.zip не знайдено папку game/ або файли гри!"
@@ -74,7 +70,6 @@ jobs:
             fi
           fi
 
-          # Накладаємо Android-фікси та оновлені фінали з ddlc_mod_android_ready.zip
           if [ -f "ddlc_mod_android_ready.zip" ]; then
             echo "Applying ddlc_mod_android_ready.zip patches..."
             unzip -qo ddlc_mod_android_ready.zip -d _patch/
@@ -86,17 +81,14 @@ jobs:
             fi
           fi
 
-          # Чистимо сейви, кеш, консоль і старі скомпільовані .rpyc
           rm -rf project/game/saves project/game/cache project/game/enable_console.rpy project/game/*.rpyc
 
-          # Перевіряємо наявність базових .rpa архівів
           RPA_COUNT=$(find project/game -maxdepth 1 -name "*.rpa" | wc -l)
           if [ "$RPA_COUNT" -eq 0 ]; then
             echo "ERROR: У папці game/ з dokidoki2.zip відсутні базові файли *.rpa!"
             exit 1
           fi
 
-          # Підкладаємо або генеруємо .android.json
           if [ -f ".android.json" ]; then
             cp .android.json project/.android.json
           else
@@ -131,9 +123,6 @@ jobs:
             cp icon.png project/icon.png
           fi
 
-          echo "=== Готова папка project/game ==="
-          ls -lh project/game
-
       - name: Download Ren'Py 6.99.12.4 SDK & RAPT
         run: |
           wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-sdk.tar.bz2
@@ -142,32 +131,36 @@ jobs:
           wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-rapt.zip
           unzip -q renpy-6.99.12.4-rapt.zip -d renpy-sdk/
 
-      - name: Generate release keystore & build APK via RAPT
+      - name: Install Android SDK via RAPT & build release APK
         run: |
-          cd renpy-sdk
-          keytool -genkey -v -keystore rapt/android.keystore \
+          cd renpy-sdk/rapt
+          keytool -genkey -v -keystore android.keystore \
             -alias android -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android \
             -dname "CN=DDLCMod, OU=Dev, O=Vanya, L=Rivne, S=Rivne, C=UA"
 
-          printf "\nkey.store=android.keystore\nkey.alias=android\nkey.store.password=android\nkey.alias.password=android\n" >> rapt/local.properties
+          printf "\nkey.store=android.keystore\nkey.alias=android\nkey.store.password=android\nkey.alias.password=android\n" >> local.properties
 
           expect -c '
             set timeout 900
-            spawn ./renpy.sh launcher android_build ../project assembleRelease
+            spawn ../lib/linux-x86_64/renpy -O android.py installsdk
             expect {
+              "create a key" { send "no\r"; exp_continue }
               "Do you accept" { send "yes\r"; exp_continue }
               "Accept? (y/N):" { send "y\r"; exp_continue }
-              "passphrase" { send "android\r"; exp_continue }
-              "password" { send "android\r"; exp_continue }
+              "yes/no" { send "yes\r"; exp_continue }
               eof
             }
+            catch wait result
+            exit [lindex $result 3]
           '
+
+          ../lib/linux-x86_64/renpy -O android.py build ../../project release
 
       - name: Collect built APK
         run: |
           mkdir -p output
-          find renpy-sdk/rapt -name "*.apk" -exec cp {} output/ \;
+          find . -name "*.apk" ! -path "./output/*" -exec cp {} output/ \;
           ls -lh output/
 
       - name: Upload APK artifact
