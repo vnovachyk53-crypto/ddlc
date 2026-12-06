@@ -22,54 +22,6 @@ jobs:
           if [ ! -f "dokidoki2.zip" ] && [ ! -f "dokidoki2.zip.001" ]; then
             TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
             if [ -z "$TAG" ]; then
-              echo "ERROR: Релизов не знайдено! Завантаж dokidoki2.zip у розділ Releases."
-              exit 1
-            fi
-            echo "Downloading archives from release $TAG..."
-            gh release download "$TAG" --pattern "*.zip" --skip-existing
-          fi
-
-      - name: Setup Java 8 (required for Ren'Py 6.99.12 RAPT)
-        uses: actions/setup-java@v4
-        with:
-          distribution: 'temurin'
-          java-version: '8'
-
-      - name: Install 32-bit compatibility libraries & tools
-        run: |
-          sudo dpkg --add-architecture i386
-          sudo apt-get update
-          sudo apt-get install -y libc6:i386 libncurses5:i386 libstdc++6:i386 zlib1g:i386 libbz2-1.0:i386 unzip p7zip-full expect wget
-
-      - name: Unpack dokidoki2.zip and assemble project/game
-        run: |
-          mkdir -p _extracted project/game
-
-          if [ -f "dokidoki2.zip" ]; then
-name: Build DDLC Mod APK (Release Archive)
-
-on:
-  push:
-    branches: [ main, master ]
-  workflow_dispatch:
-
-jobs:
-  build-android:
-    runs-on: ubuntu-22.04
-    permissions:
-      contents: read
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Download dokidoki2.zip from GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [ ! -f "dokidoki2.zip" ] && [ ! -f "dokidoki2.zip.001" ]; then
-            TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
-            if [ -z "$TAG" ]; then
               echo "ERROR: Релізів не знайдено! Завантаж dokidoki2.zip у розділ Releases."
               exit 1
             fi
@@ -194,4 +146,35 @@ jobs:
           keytool -genkey -v -keystore android.keystore \
             -alias android -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android \
-            -dname "CN=DDLCMod, OU=Dev, O=Vanya, L=Rivne
+            -dname "CN=DDLCMod, OU=Dev, O=Vanya, L=Rivne, S=Rivne, C=UA"
+
+          expect << 'EOF'
+          set timeout 900
+          spawn ../lib/linux-x86_64/renpy -O android.py installsdk
+          expect {
+            "create a key" { send "no\r"; exp_continue }
+            "Do you accept" { send "yes\r"; exp_continue }
+            "Accept? (y/N):" { send "y\r"; exp_continue }
+            "yes/no" { send "yes\r"; exp_continue }
+            eof
+          }
+          catch wait result
+          exit [lindex $result 3]
+          EOF
+
+          printf "\nkey.store=android.keystore\nkey.alias=android\nkey.store.password=android\nkey.alias.password=android\n" >> local.properties
+
+          ../lib/linux-x86_64/renpy -O android.py build ../../project release
+
+      - name: Collect built APK
+        run: |
+          mkdir -p output
+          find . -name "*.apk" ! -path "./output/*" -exec cp {} output/ \;
+          ls -lh output/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DDLC-Mod-Android-APK
+          path: output/*.apk
+          if-no-files-found: error
