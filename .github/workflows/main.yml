@@ -131,12 +131,12 @@ jobs:
           wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-rapt.zip
           unzip -q renpy-6.99.12.4-rapt.zip -d renpy-sdk/
 
-          # Фікс бага Ren'Py 6.99.12.4 RAPT (UnboundLocalError: public_dir)
+          # Фікс обох багів Ren'Py 6.99.12.4 RAPT (public_dir та assets_dir при expansion=false)
           python3 -c '
           import re
           p = "renpy-sdk/rapt/buildlib/rapt/build.py"
           txt = open(p, "r").read()
-          txt, n = re.subn(r"^(def build\([^\)]*\):\s*\n)", r"\1    public_dir = None\n", txt, count=1, flags=re.M)
+          txt, n = re.subn(r"^(def build\([^\)]*\):\s*\n)", r"\1    public_dir = None\n    assets_dir = None\n", txt, count=1, flags=re.M)
           assert n == 1, "Failed to patch build.py"
           open(p, "w").write(txt)
           '
@@ -179,3 +179,4 @@ jobs:
           name: DDLC-Mod-Android-APK
           path: output/*.apk
           if-no-files-found: error
+
