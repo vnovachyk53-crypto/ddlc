@@ -1,4 +1,4 @@
-name: Build DDLC Mod APK from Archive (Ren'Py 6.99.12.4)
+name: Build DDLC Mod APK (Release Archive)
 
 on:
   push:
@@ -8,10 +8,26 @@ on:
 jobs:
   build-android:
     runs-on: ubuntu-22.04
+    permissions:
+      contents: read
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Download dokidoki2.zip from GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ ! -f "dokidoki2.zip" ] && [ ! -f "dokidoki2.zip.001" ]; then
+            TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
+            if [ -z "$TAG" ]; then
+              echo "ERROR: Релізів не знайдено! Завантаж dokidoki2.zip у розділ Releases."
+              exit 1
+            fi
+            echo "Downloading archives from release $TAG..."
+            gh release download "$TAG" --pattern "*.zip" --skip-existing
+          fi
 
       - name: Setup Java 8 (required for Ren'Py 6.99.12 RAPT)
         uses: actions/setup-java@v4
@@ -19,63 +35,46 @@ jobs:
           distribution: 'temurin'
           java-version: '8'
 
-      - name: Install 32-bit compatibility libraries & archive tools
+      - name: Install 32-bit compatibility libraries & tools
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y libc6:i386 libncurses5:i386 libstdc++6:i386 zlib1g:i386 libbz2-1.0:i386 unzip p7zip-full unrar expect wget
+          sudo apt-get install -y libc6:i386 libncurses5:i386 libstdc++6:i386 zlib1g:i386 libbz2-1.0:i386 unzip p7zip-full expect wget
 
-      - name: Unpack archive(s) and assemble project/game
+      - name: Unpack dokidoki2.zip and assemble project/game
         run: |
-          echo "=== Файли в корені репозиторію ==="
-          ls -la
-
           mkdir -p _extracted project/game
-          shopt -s nullglob
 
-          # Розпаковуємо звичайні та багатотомні архіви (.zip, .7z, .rar, .001)
-          for arc in *.zip *.7z *.001 *.part1.rar *.part01.rar; do
-            if [ "$arc" != "ddlc_mod_android_ready.zip" ]; then
-              echo "Unpacking $arc..."
-              case "$arc" in
-                *.zip) unzip -qo "$arc" -d _extracted/ ;;
-                *.7z|*.001|*.rar) 7z x -y "$arc" -o_extracted/ >/dev/null ;;
-              esac
-            fi
-          done
-
-          # Підтримка одиночних .rar без .part1
-          for arc in *.rar; do
-            case "$arc" in
-              *.part*.rar) ;;
-              *)
-                echo "Unpacking $arc..."
-                7z x -y "$arc" -o_extracted/ >/dev/null
-                ;;
-            esac
-          done
-
-          # Якщо в репо вже є розпакована папка game/ — беремо її
-          if [ -d "game" ]; then
-            cp -rf game/* project/game/
+          if [ -f "dokidoki2.zip" ]; then
+            echo "Unpacking dokidoki2.zip..."
+            unzip -qo dokidoki2.zip -d _extracted/
+          elif [ -f "dokidoki2.zip.001" ]; then
+            echo "Unpacking multi-volume dokidoki2.zip.001..."
+            7z x -y dokidoki2.zip.001 -o_extracted/ >/dev/null
           else
-            # Шукаємо папку game всередині розпакованих архівів
-            FOUND_GAME=$(find _extracted -type d -name "game" | head -n 1)
-            if [ -n "$FOUND_GAME" ]; then
-              echo "Found game directory at: $FOUND_GAME"
-              cp -rf "$FOUND_GAME"/* project/game/
+            echo "ERROR: Файл dokidoki2.zip не знайдено!"
+            ls -la
+            exit 1
+          fi
+
+          # Знаходимо папку game/ всередині dokidoki2.zip (чи то game/, чи dokidoki2/game/)
+          FOUND_GAME=$(find _extracted -type d -name "game" | head -n 1)
+          if [ -n "$FOUND_GAME" ]; then
+            echo "Found game directory at: $FOUND_GAME"
+            cp -rf "$FOUND_GAME"/* project/game/
+          else
+            FIRST_RPY_OR_RPA=$(find _extracted -type f \( -name "*.rpa" -o -name "*.rpy" \) | head -n 1)
+            if [ -n "$FIRST_RPY_OR_RPA" ]; then
+              SRC_DIR=$(dirname "$FIRST_RPY_OR_RPA")
+              echo "Found game files directly at: $SRC_DIR"
+              cp -rf "$SRC_DIR"/* project/game/
             else
-              # Якщо архів містить файли гри напряму без папки game/
-              FIRST_RPY_OR_RPA=$(find _extracted -type f \( -name "*.rpa" -o -name "*.rpy" \) | head -n 1)
-              if [ -n "$FIRST_RPY_OR_RPA" ]; then
-                SRC_DIR=$(dirname "$FIRST_RPY_OR_RPA")
-                echo "Found game files directly at: $SRC_DIR"
-                cp -rf "$SRC_DIR"/* project/game/
-              fi
+              echo "ERROR: Всередині dokidoki2.zip не знайдено папку game/ або файли гри!"
+              exit 1
             fi
           fi
 
-          # Накладаємо фікси з ddlc_mod_android_ready.zip поверх основної гри
+          # Накладаємо Android-фікси та оновлені фінали з ddlc_mod_android_ready.zip
           if [ -f "ddlc_mod_android_ready.zip" ]; then
             echo "Applying ddlc_mod_android_ready.zip patches..."
             unzip -qo ddlc_mod_android_ready.zip -d _patch/
@@ -87,17 +86,17 @@ jobs:
             fi
           fi
 
-          # Перевіряємо наявність базових ресурсів (.rpa)
+          # Чистимо сейви, кеш, консоль і старі скомпільовані .rpyc
+          rm -rf project/game/saves project/game/cache project/game/enable_console.rpy project/game/*.rpyc
+
+          # Перевіряємо наявність базових .rpa архівів
           RPA_COUNT=$(find project/game -maxdepth 1 -name "*.rpa" | wc -l)
           if [ "$RPA_COUNT" -eq 0 ]; then
-            echo "ERROR: У репозиторії немає базових файлів гри (*.rpa: audio.rpa, images.rpa, fonts.rpa, scripts.rpa)!"
+            echo "ERROR: У папці game/ з dokidoki2.zip відсутні базові файли *.rpa!"
             exit 1
           fi
 
-          # Чистимо кеш, збереження, консоль і старі скомпільовані .rpyc
-          rm -rf project/game/saves project/game/cache project/game/enable_console.rpy project/game/*.rpyc
-
-          # Перевіряємо або генеруємо .android.json
+          # Підкладаємо або генеруємо .android.json
           if [ -f ".android.json" ]; then
             cp .android.json project/.android.json
           else
@@ -132,7 +131,7 @@ jobs:
             cp icon.png project/icon.png
           fi
 
-          echo "=== Зібрана папка project/game ==="
+          echo "=== Готова папка project/game ==="
           ls -lh project/game
 
       - name: Download Ren'Py 6.99.12.4 SDK & RAPT
