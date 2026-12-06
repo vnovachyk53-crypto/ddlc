@@ -1,4 +1,4 @@
-name: Build DDLC Mod APK (Release Archive)
+name: Build DDLC Remake APK (Ren'Py 6.99.12.4)
 
 on:
   push:
@@ -6,177 +6,122 @@ on:
   workflow_dispatch:
 
 jobs:
-  build-android:
+  build-apk:
     runs-on: ubuntu-22.04
-    permissions:
-      contents: read
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download dokidoki2.zip from GitHub Release
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          if [ ! -f "dokidoki2.zip" ] && [ ! -f "dokidoki2.zip.001" ]; then
-            TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
-            if [ -z "$TAG" ]; then
-              echo "ERROR: Релизов не знайдено! Завантаж dokidoki2.zip у розділ Releases."
-              exit 1
-            fi
-            echo "Downloading archives from release $TAG..."
-            gh release download "$TAG" --pattern "*.zip" --skip-existing
-          fi
-
-      - name: Setup Java 8 (required for Ren'Py 6.99.12 RAPT)
+      - name: Set up JDK 8 (required for Ren'Py 6.99 RAPT)
         uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '8'
 
-      - name: Install 32-bit compatibility libraries & tools
+      - name: Install 32-bit libraries for legacy Android SDK
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y libc6:i386 libncurses5:i386 libstdc++6:i386 zlib1g:i386 libbz2-1.0:i386 unzip p7zip-full expect wget
+          sudo apt-get install -y libc6:i386 libncurses5:i386 libstdc++6:i386 lib32z1 unzip wget ant
 
-      - name: Unpack dokidoki2.zip and assemble project/game
+      - name: Download Ren'Py 6.99.12.4 SDK & RAPT
         run: |
-          mkdir -p _extracted project/game
+          wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-sdk.tar.bz2
+          tar -xjf renpy-6.99.12.4-sdk.tar.bz2
+          wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-rapt.zip
+          unzip -q renpy-6.99.12.4-rapt.zip -d renpy-6.99.12.4-sdk/
 
-          if [ -f "dokidoki2.zip" ]; then
-            echo "Unpacking dokidoki2.zip..."
-            unzip -qo dokidoki2.zip -d _extracted/
-          elif [ -f "dokidoki2.zip.001" ]; then
-            echo "Unpacking multi-volume dokidoki2.zip.001..."
-            7z x -y dokidoki2.zip.001 -o_extracted/ >/dev/null
-          else
-            echo "ERROR: Файл dokidoki2.zip не знайдено!"
+      - name: Download assets archive from GitHub Releases
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p release_zip
+          gh release download --pattern "*.zip" -D release_zip
+
+      - name: Merge release assets with repository scripts
+        run: |
+          mkdir -p tmp_extract project/game
+          unzip -q release_zip/*.zip -d tmp_extract
+
+          # Знаходимо папку game усередині архіву (ігноруючи назву "dokidoki2 – копія")
+          GAME_SRC=$(find tmp_extract -maxdepth 3 -type d -name "game" | head -n 1)
+          if [ -z "$GAME_SRC" ]; then
+            echo "Помилка: папку game не знайдено в архіві релізу!"
             exit 1
           fi
 
-          FOUND_GAME=$(find _extracted -type d -name "game" | head -n 1)
-          if [ -n "$FOUND_GAME" ]; then
-            cp -rf "$FOUND_GAME"/* project/game/
+          cp -rf "$GAME_SRC/." project/game/
+
+          # Копіюємо папку characters, якщо вона є поруч із game
+          PARENT_DIR=$(dirname "$GAME_SRC")
+          if [ -d "$PARENT_DIR/characters" ]; then
+            cp -rf "$PARENT_DIR/characters" project/
+          fi
+
+          # Видаляємо старі .rpyc та cache з архіву, щоб Ren'Py скомпілював свіжі скрипти з репо
+          find project/game -name "*.rpyc" -delete
+          rm -rf project/game/cache
+
+          # Накладаємо файли з GitHub-репозиторію зверху
+          if [ -d "game" ]; then
+            cp -rf game/. project/game/
           else
-            FIRST_RPY_OR_RPA=$(find _extracted -type f \( -name "*.rpa" -o -name "*.rpy" \) | head -n 1)
-            if [ -n "$FIRST_RPY_OR_RPA" ]; then
-              SRC_DIR=$(dirname "$FIRST_RPY_OR_RPA")
-              cp -rf "$SRC_DIR"/* project/game/
-            else
-              echo "ERROR: Всередині dokidoki2.zip не знайдено папку game/ або файли гри!"
-              exit 1
-            fi
+            # Якщо .rpy лежать прямо в корені репозиторію
+            find . -maxdepth 1 \( -name "*.rpy" -o -name "*.txt" -o -name "*.chr" -o -name "*.ttf" -o -name "*.otf" \) -exec cp -f {} project/game/ \;
           fi
 
-          if [ -f "ddlc_mod_android_ready.zip" ]; then
-            echo "Applying ddlc_mod_android_ready.zip patches..."
-            unzip -qo ddlc_mod_android_ready.zip -d _patch/
-            if [ -d "_patch/game" ]; then
-              cp -rf _patch/game/* project/game/
-            fi
-            if [ -f "_patch/.android.json" ] && [ ! -f ".android.json" ]; then
-              cp -f _patch/.android.json .android.json
-            fi
-          fi
+      - name: Configure RAPT & generate keystore
+        run: |
+          cd renpy-6.99.12.4-sdk
+          export PYTHONPATH="$PWD:$PWD/lib/pythonlib2.7"
 
-          rm -rf project/game/saves project/game/cache project/game/enable_console.rpy project/game/*.rpyc
+          # Створюємо keystore заздалегідь, щоб RAPT не завис на питаннях у консолі
+          keytool -genkey -v -keystore rapt/android.keystore \
+            -alias android -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=DDLC, OU=Mod, O=DDLC, L=Rivne, S=Rivne, C=UA"
 
-          RPA_COUNT=$(find project/game -maxdepth 1 -name "*.rpa" | wc -l)
-          if [ "$RPA_COUNT" -eq 0 ]; then
-            echo "ERROR: У папці game/ з dokidoki2.zip відсутні базові файли *.rpa!"
-            exit 1
-          fi
+          yes | ./lib/linux-x86_64/python rapt/android.py installsdk || true
 
-          if [ -f ".android.json" ]; then
-            cp .android.json project/.android.json
-          else
-            FOUND_JSON=$(find _extracted -name ".android.json" | head -n 1)
-            if [ -n "$FOUND_JSON" ]; then
-              cp "$FOUND_JSON" project/.android.json
-            else
-              cat << 'EOF' > project/.android.json
+          # Дописуємо паролі підпису в project.properties
+          cat << 'EOF' >> rapt/project.properties
+          key.store=android.keystore
+          key.alias=android
+          key.store.password=android
+          key.alias.password=android
+          EOF
+
+      - name: Create .android.json config
+        run: |
+          cat << 'EOF' > project/.android.json
           {
-            "package": "com.vanya.ddlc.tuktuk",
-            "name": "DDLC: Литературный клуб",
-            "icon_name": "DDLC Mod",
-            "version": "1.1.2",
-            "numeric_version": 112,
+            "package": "com.ddlc.remake",
+            "name": "DDLC Remake",
+            "icon_name": "DDLC Remake",
+            "version": "1.0",
+            "numeric_version": "1",
             "orientation": "sensorLandscape",
-            "permissions": ["VIBRATE"],
-            "include_pil": false,
-            "include_sqlite": false,
-            "layout": null,
-            "source": false,
             "expansion": false,
             "google_play_key": null,
             "google_play_salt": null,
             "store": "none",
-            "update_always": true
+            "permissions": ["VIBRATE"],
+            "include_pil": false,
+            "include_sqlite": false,
+            "layout": null,
+            "source": false
           }
           EOF
-            fi
-          fi
 
-          if [ -f "icon.png" ]; then
-            cp icon.png project/icon.png
-          fi
-
-      - name: Download & patch Ren'Py 6.99.12.4 SDK & RAPT
+      - name: Build Android APK
         run: |
-          wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-sdk.tar.bz2
-          tar -xjf renpy-6.99.12.4-sdk.tar.bz2
-          mv renpy-6.99.12.4-sdk renpy-sdk
-          wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-rapt.zip
-          unzip -q renpy-6.99.12.4-rapt.zip -d renpy-sdk/
+          cd renpy-6.99.12.4-sdk
+          export PYTHONPATH="$PWD:$PWD/lib/pythonlib2.7"
+          ./lib/linux-x86_64/python rapt/android.py build ../project release
 
-          python3 - << 'EOF'
-          import re
-          p = "renpy-sdk/rapt/buildlib/rapt/build.py"
-          txt = open(p, "r").read()
-          txt, n = re.subn(r"^(def build\([^\)]*\):\s*\n)", r"\1    public_dir = None\n    assets_dir = None\n    private_dir = None\n", txt, count=1, flags=re.M)
-          assert n == 1, "Failed to patch build.py"
-          open(p, "w").write(txt)
-          EOF
-
-      - name: Install Android SDK via RAPT & build release APK
-        run: |
-          export RENPY_BASE="$(pwd)/renpy-sdk"
-          export PYTHONPATH="$RENPY_BASE/lib/pythonlib2.7:$RENPY_BASE/lib/linux-x86_64"
-          cd renpy-sdk/rapt
-          keytool -genkey -v -keystore android.keystore \
-            -alias android -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass android -keypass android \
-            -dname "CN=DDLCMod, OU=Dev, O=Vanya, L=Rivne, S=Rivne, C=UA"
-
-          expect << 'EOF'
-          set timeout 900
-          spawn ../lib/linux-x86_64/renpy -O android.py installsdk
-          expect {
-            "create a key" { send "no\r"; exp_continue }
-            "Do you accept" { send "yes\r"; exp_continue }
-            "Accept? (y/N):" { send "y\r"; exp_continue }
-            "yes/no" { send "yes\r"; exp_continue }
-            eof
-          }
-          catch wait result
-          exit [lindex $result 3]
-          EOF
-
-          printf "\nkey.store=android.keystore\nkey.alias=android\nkey.store.password=android\nkey.alias.password=android\n" >> local.properties
-
-          ../lib/linux-x86_64/renpy -O android.py build ../../project release
-
-      - name: Collect built APK
-        run: |
-          mkdir -p output
-          find . -name "*.apk" ! -path "./output/*" -exec cp {} output/ \;
-          ls -lh output/
-
-      - name: Upload APK artifact
+      - name: Upload compiled APK
         uses: actions/upload-artifact@v4
         with:
-          name: DDLC-Mod-Android-APK
-          path: output/*.apk
-          if-no-files-found: error
+          name: DDLC-Remake-APK
+          path: renpy-6.99.12.4-sdk/rapt/bin/*-release.apk
