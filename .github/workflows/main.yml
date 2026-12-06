@@ -44,7 +44,6 @@ jobs:
           mkdir -p tmp_extract project/game
           unzip -q release_zip/*.zip -d tmp_extract
 
-          # Шукаємо папку game на будь-якій глибині вкладеності
           GAME_SRC=$(find tmp_extract -type d -name "game" | head -n 1)
           if [ -z "$GAME_SRC" ]; then
             echo "Помилка: папку game не знайдено в архіві релізу!"
@@ -53,17 +52,14 @@ jobs:
 
           cp -rf "$GAME_SRC/." project/game/
 
-          # Копіюємо папку characters, якщо вона лежить поруч із game
           PARENT_DIR=$(dirname "$GAME_SRC")
           if [ -d "$PARENT_DIR/characters" ]; then
             cp -rf "$PARENT_DIR/characters" project/
           fi
 
-          # Видаляємо старий скомпільований кеш
           find project/game -name "*.rpyc" -delete
           rm -rf project/game/cache
 
-          # Накладаємо файли з GitHub-репозиторію зверху
           if [ -d "game" ]; then
             cp -rf game/. project/game/
           else
@@ -72,27 +68,31 @@ jobs:
 
       - name: Configure RAPT & generate keystore
         run: |
-          cd renpy-6.99.12.4-sdk
+          SDK_DIR="$PWD/renpy-6.99.12.4-sdk"
+          RAPT_BUILDLIB=$(dirname "$(dirname "$(find "$SDK_DIR/rapt" -name "interface.py" | head -n 1)")")
+
           export PYTHONOPTIMIZE=1
-          export PYTHONHOME="$PWD/lib/linux-x86_64"
-          export PYTHONPATH="$PWD:$PWD/lib/pythonlib2.7"
-          export LD_LIBRARY_PATH="$PWD/lib/linux-x86_64"
+          export PYTHONHOME="$SDK_DIR/lib/linux-x86_64"
+          export PYTHONPATH="$RAPT_BUILDLIB:$SDK_DIR:$SDK_DIR/lib/pythonlib2.7:$SDK_DIR/lib/linux-x86_64/lib/python2.7"
+          export LD_LIBRARY_PATH="$SDK_DIR/lib/linux-x86_64"
           export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
-          keytool -genkey -v -keystore rapt/android.keystore \
+          cd "$SDK_DIR/rapt"
+
+          keytool -genkey -v -keystore android.keystore \
             -alias android -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android \
             -dname "CN=DDLC, OU=Mod, O=DDLC, L=Rivne, S=Rivne, C=UA"
 
-          yes "" | ./lib/linux-x86_64/python -O rapt/android.py installsdk
-
-          cat << 'EOF' >> rapt/local.properties
+          cat << 'EOF' >> local.properties
           key.store=android.keystore
           key.alias=android
           key.store.password=android
           key.alias.password=android
           EOF
-          cp rapt/local.properties rapt/ant.properties
+          cp local.properties ant.properties
+
+          (yes || true) | "$SDK_DIR/lib/linux-x86_64/python" -O android.py installsdk
 
       - name: Create .android.json config
         run: |
@@ -118,12 +118,18 @@ jobs:
 
       - name: Build Android APK
         run: |
-          cd renpy-6.99.12.4-sdk
+          PROJECT_DIR="$PWD/project"
+          SDK_DIR="$PWD/renpy-6.99.12.4-sdk"
+          RAPT_BUILDLIB=$(dirname "$(dirname "$(find "$SDK_DIR/rapt" -name "interface.py" | head -n 1)")")
+
           export PYTHONOPTIMIZE=1
-          export PYTHONHOME="$PWD/lib/linux-x86_64"
-          export PYTHONPATH="$PWD:$PWD/lib/pythonlib2.7"
-          export LD_LIBRARY_PATH="$PWD/lib/linux-x86_64"
-          ./lib/linux-x86_64/python -O rapt/android.py build ../project release
+          export PYTHONHOME="$SDK_DIR/lib/linux-x86_64"
+          export PYTHONPATH="$RAPT_BUILDLIB:$SDK_DIR:$SDK_DIR/lib/pythonlib2.7:$SDK_DIR/lib/linux-x86_64/lib/python2.7"
+          export LD_LIBRARY_PATH="$SDK_DIR/lib/linux-x86_64"
+          export SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
+
+          cd "$SDK_DIR/rapt"
+          "$SDK_DIR/lib/linux-x86_64/python" -O android.py build "$PROJECT_DIR" release
 
       - name: Upload compiled APK
         uses: actions/upload-artifact@v4
