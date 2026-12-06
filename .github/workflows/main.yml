@@ -22,7 +22,7 @@ jobs:
           if [ ! -f "dokidoki2.zip" ] && [ ! -f "dokidoki2.zip.001" ]; then
             TAG=$(gh release list --limit 1 --json tagName -q '.[0].tagName')
             if [ -z "$TAG" ]; then
-              echo "ERROR: Релізів не знайдено! Завантаж dokidoki2.zip у розділ Releases."
+              echo "ERROR: Релизов не знайдено! Завантаж dokidoki2.zip у розділ Releases."
               exit 1
             fi
             echo "Downloading archives from release $TAG..."
@@ -131,12 +131,12 @@ jobs:
           wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-rapt.zip
           unzip -q renpy-6.99.12.4-rapt.zip -d renpy-sdk/
 
-          # Фікс обох багів Ren'Py 6.99.12.4 RAPT (public_dir та assets_dir при expansion=false)
+          # Фікс усіх трьох змінних RAPT (public_dir, assets_dir, private_dir)
           python3 -c '
           import re
           p = "renpy-sdk/rapt/buildlib/rapt/build.py"
           txt = open(p, "r").read()
-          txt, n = re.subn(r"^(def build\([^\)]*\):\s*\n)", r"\1    public_dir = None\n    assets_dir = None\n", txt, count=1, flags=re.M)
+          txt, n = re.subn(r"^(def build\([^\)]*\):\s*\n)", r"\1    public_dir = None\n    assets_dir = None\n    private_dir = None\n", txt, count=1, flags=re.M)
           assert n == 1, "Failed to patch build.py"
           open(p, "w").write(txt)
           '
@@ -147,36 +147,4 @@ jobs:
           keytool -genkey -v -keystore android.keystore \
             -alias android -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android \
-            -dname "CN=DDLCMod, OU=Dev, O=Vanya, L=Rivne, S=Rivne, C=UA"
-
-          expect -c '
-            set timeout 900
-            spawn ../lib/linux-x86_64/renpy -O android.py installsdk
-            expect {
-              "create a key" { send "no\r"; exp_continue }
-              "Do you accept" { send "yes\r"; exp_continue }
-              "Accept? (y/N):" { send "y\r"; exp_continue }
-              "yes/no" { send "yes\r"; exp_continue }
-              eof
-            }
-            catch wait result
-            exit [lindex $result 3]
-          '
-
-          printf "\nkey.store=android.keystore\nkey.alias=android\nkey.store.password=android\nkey.alias.password=android\n" >> local.properties
-
-          ../lib/linux-x86_64/renpy -O android.py build ../../project release
-
-      - name: Collect built APK
-        run: |
-          mkdir -p output
-          find . -name "*.apk" ! -path "./output/*" -exec cp {} output/ \;
-          ls -lh output/
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: DDLC-Mod-Android-APK
-          path: output/*.apk
-          if-no-files-found: error
-
+            -dname "CN=DDLCMod, OU=Dev, O=Vanya, L=Rivne, S=Rivne, C
