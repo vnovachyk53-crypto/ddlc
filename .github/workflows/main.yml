@@ -1,0 +1,84 @@
+name: Build DDLC Mod APK (Ren'Py 6.99.12.4)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-android:
+    runs-on: ubuntu-22.04
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Verify and clean game directory
+        run: |
+          if [ ! -d "game" ]; then
+            echo "ERROR: Папка game/ не найдена в корне репозитория!"
+            exit 1
+          fi
+          rm -rf game/saves game/cache game/enable_console.rpy game/*.rpyc
+
+      - name: Setup Java 8 (required for Ren'Py 6.99.12 RAPT)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '8'
+
+      - name: Install 32-bit compatibility libraries
+        run: |
+          sudo dpkg --add-architecture i386
+          sudo apt-get update
+          sudo apt-get install -y libc6:i386 libncurses5:i386 libstdc++6:i386 zlib1g:i386 libbz2-1.0:i386 unzip expect wget
+
+      - name: Download Ren'Py 6.99.12.4 SDK & RAPT
+        run: |
+          wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-sdk.tar.bz2
+          tar -xjf renpy-6.99.12.4-sdk.tar.bz2
+          mv renpy-6.99.12.4-sdk renpy-sdk
+          wget -q https://www.renpy.org/dl/6.99.12.4/renpy-6.99.12.4-rapt.zip
+          unzip -q renpy-6.99.12.4-rapt.zip -d renpy-sdk/
+
+      - name: Assemble project directory
+        run: |
+          mkdir -p project
+          cp -r game project/game
+          cp .android.json project/.android.json
+          if [ -f icon.png ]; then cp icon.png project/icon.png; fi
+
+      - name: Generate release keystore & build APK via RAPT
+        run: |
+          cd renpy-sdk
+          keytool -genkey -v -keystore rapt/android.keystore \
+            -alias android -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass android -keypass android \
+            -dname "CN=DDLCMod, OU=Dev, O=Vanya, L=Rivne, S=Rivne, C=UA"
+
+          printf "key.store=android.keystore\nkey.alias=android\nkey.store.password=android\nkey.alias.password=android\n" > rapt/local.properties
+
+          expect -c '
+            set timeout 900
+            spawn ./renpy.sh launcher android_build ../project assembleRelease
+            expect {
+              "Do you accept" { send "yes\r"; exp_continue }
+              "Accept? (y/N):" { send "y\r"; exp_continue }
+              "passphrase" { send "android\r"; exp_continue }
+              "password" { send "android\r"; exp_continue }
+              eof
+            }
+          '
+
+      - name: Collect built APK
+        run: |
+          mkdir -p output
+          find renpy-sdk/rapt -name "*.apk" -exec cp {} output/ \;
+          ls -lh output/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DDLC-Mod-Android-APK
+          path: output/*.apk
+          if-no-files-found: error
