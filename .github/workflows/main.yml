@@ -33,16 +33,26 @@ jobs:
           mkdir -p _extracted project/game
           shopt -s nullglob
 
-          # Розпаковуємо всі .zip, .7z та .rar (окрім патчу ddlc_mod_android_ready.zip)
-          ARCHIVES=(*.zip *.7z *.rar)
-          for arc in "${ARCHIVES[@]}"; do
+          # Розпаковуємо звичайні та багатотомні архіви (.zip, .7z, .rar, .001)
+          for arc in *.zip *.7z *.001 *.part1.rar *.part01.rar; do
             if [ "$arc" != "ddlc_mod_android_ready.zip" ]; then
               echo "Unpacking $arc..."
               case "$arc" in
                 *.zip) unzip -qo "$arc" -d _extracted/ ;;
-                *.7z|*.rar) 7z x -y "$arc" -o_extracted/ >/dev/null ;;
+                *.7z|*.001|*.rar) 7z x -y "$arc" -o_extracted/ >/dev/null ;;
               esac
             fi
+          done
+
+          # Підтримка одиночних .rar без .part1
+          for arc in *.rar; do
+            case "$arc" in
+              *.part*.rar) ;;
+              *)
+                echo "Unpacking $arc..."
+                7z x -y "$arc" -o_extracted/ >/dev/null
+                ;;
+            esac
           done
 
           # Якщо в репо вже є розпакована папка game/ — беремо її
@@ -55,7 +65,7 @@ jobs:
               echo "Found game directory at: $FOUND_GAME"
               cp -rf "$FOUND_GAME"/* project/game/
             else
-              # Якщо архіви містять файли гри напряму без папки game/
+              # Якщо архів містить файли гри напряму без папки game/
               FIRST_RPY_OR_RPA=$(find _extracted -type f \( -name "*.rpa" -o -name "*.rpy" \) | head -n 1)
               if [ -n "$FIRST_RPY_OR_RPA" ]; then
                 SRC_DIR=$(dirname "$FIRST_RPY_OR_RPA")
@@ -77,11 +87,10 @@ jobs:
             fi
           fi
 
-          # Перевіряємо, чи є базові архіви гри (.rpa)
+          # Перевіряємо наявність базових ресурсів (.rpa)
           RPA_COUNT=$(find project/game -maxdepth 1 -name "*.rpa" | wc -l)
           if [ "$RPA_COUNT" -eq 0 ]; then
             echo "ERROR: У репозиторії немає базових файлів гри (*.rpa: audio.rpa, images.rpa, fonts.rpa, scripts.rpa)!"
-            echo "Зараз завантажено лише патч. Додай архів(и) з папки dokidoki2/game/ у корінь репо."
             exit 1
           fi
 
@@ -153,3 +162,18 @@ jobs:
               "passphrase" { send "android\r"; exp_continue }
               "password" { send "android\r"; exp_continue }
               eof
+            }
+          '
+
+      - name: Collect built APK
+        run: |
+          mkdir -p output
+          find renpy-sdk/rapt -name "*.apk" -exec cp {} output/ \;
+          ls -lh output/
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: DDLC-Mod-Android-APK
+          path: output/*.apk
+          if-no-files-found: error
