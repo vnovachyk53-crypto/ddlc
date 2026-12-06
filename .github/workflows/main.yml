@@ -19,28 +19,29 @@ jobs:
           distribution: 'temurin'
           java-version: '8'
 
-      - name: Install 32-bit compatibility libraries & tools
+      - name: Install 32-bit compatibility libraries & archive tools
         run: |
           sudo dpkg --add-architecture i386
           sudo apt-get update
-          sudo apt-get install -y libc6:i386 libncurses5:i386 libstdc++6:i386 zlib1g:i386 libbz2-1.0:i386 unzip expect wget
+          sudo apt-get install -y libc6:i386 libncurses5:i386 libstdc++6:i386 zlib1g:i386 libbz2-1.0:i386 unzip p7zip-full unrar expect wget
 
       - name: Unpack archive(s) and assemble project/game
         run: |
+          echo "=== Файли в корені репозиторію ==="
+          ls -la
+
           mkdir -p _extracted project/game
-
-          # Розпаковуємо всі .zip архіви в корені репо (основний архів гри)
           shopt -s nullglob
-          ZIPS=(*.zip)
-          if [ ${#ZIPS[@]} -eq 0 ] && [ ! -d "game" ]; then
-            echo "ERROR: У корені репозиторію не знайдено жодного .zip архіву або папки game/!"
-            exit 1
-          fi
 
-          for z in "${ZIPS[@]}"; do
-            if [ "$z" != "ddlc_mod_android_ready.zip" ]; then
-              echo "Unpacking $z..."
-              unzip -qo "$z" -d _extracted/
+          # Розпаковуємо всі .zip, .7z та .rar (окрім патчу ddlc_mod_android_ready.zip)
+          ARCHIVES=(*.zip *.7z *.rar)
+          for arc in "${ARCHIVES[@]}"; do
+            if [ "$arc" != "ddlc_mod_android_ready.zip" ]; then
+              echo "Unpacking $arc..."
+              case "$arc" in
+                *.zip) unzip -qo "$arc" -d _extracted/ ;;
+                *.7z|*.rar) 7z x -y "$arc" -o_extracted/ >/dev/null ;;
+              esac
             fi
           done
 
@@ -48,26 +49,23 @@ jobs:
           if [ -d "game" ]; then
             cp -rf game/* project/game/
           else
-            # Шукаємо папку game всередині розпакованого архіву (напр. game/ або dokidoki2/game/)
+            # Шукаємо папку game всередині розпакованих архівів
             FOUND_GAME=$(find _extracted -type d -name "game" | head -n 1)
             if [ -n "$FOUND_GAME" ]; then
               echo "Found game directory at: $FOUND_GAME"
               cp -rf "$FOUND_GAME"/* project/game/
             else
-              # Якщо архів містить файли гри напряму без папки game/
+              # Якщо архіви містять файли гри напряму без папки game/
               FIRST_RPY_OR_RPA=$(find _extracted -type f \( -name "*.rpa" -o -name "*.rpy" \) | head -n 1)
               if [ -n "$FIRST_RPY_OR_RPA" ]; then
                 SRC_DIR=$(dirname "$FIRST_RPY_OR_RPA")
                 echo "Found game files directly at: $SRC_DIR"
                 cp -rf "$SRC_DIR"/* project/game/
-              else
-                echo "ERROR: Всередині архіву не знайдено папку game/ або файли гри (.rpa/.rpy)!"
-                exit 1
               fi
             fi
           fi
 
-          # Якщо поруч у репо лежить ddlc_mod_android_ready.zip — накатуємо фікси поверх
+          # Накладаємо фікси з ddlc_mod_android_ready.zip поверх основної гри
           if [ -f "ddlc_mod_android_ready.zip" ]; then
             echo "Applying ddlc_mod_android_ready.zip patches..."
             unzip -qo ddlc_mod_android_ready.zip -d _patch/
@@ -77,6 +75,14 @@ jobs:
             if [ -f "_patch/.android.json" ] && [ ! -f ".android.json" ]; then
               cp -f _patch/.android.json .android.json
             fi
+          fi
+
+          # Перевіряємо, чи є базові архіви гри (.rpa)
+          RPA_COUNT=$(find project/game -maxdepth 1 -name "*.rpa" | wc -l)
+          if [ "$RPA_COUNT" -eq 0 ]; then
+            echo "ERROR: У репозиторії немає базових файлів гри (*.rpa: audio.rpa, images.rpa, fonts.rpa, scripts.rpa)!"
+            echo "Зараз завантажено лише патч. Додай архів(и) з папки dokidoki2/game/ у корінь репо."
+            exit 1
           fi
 
           # Чистимо кеш, збереження, консоль і старі скомпільовані .rpyc
@@ -117,8 +123,8 @@ jobs:
             cp icon.png project/icon.png
           fi
 
-          echo "Prepared project/game contents:"
-          ls -la project/game | head -n 30
+          echo "=== Зібрана папка project/game ==="
+          ls -lh project/game
 
       - name: Download Ren'Py 6.99.12.4 SDK & RAPT
         run: |
@@ -147,18 +153,3 @@ jobs:
               "passphrase" { send "android\r"; exp_continue }
               "password" { send "android\r"; exp_continue }
               eof
-            }
-          '
-
-      - name: Collect built APK
-        run: |
-          mkdir -p output
-          find renpy-sdk/rapt -name "*.apk" -exec cp {} output/ \;
-          ls -lh output/
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: DDLC-Mod-Android-APK
-          path: output/*.apk
-          if-no-files-found: error
