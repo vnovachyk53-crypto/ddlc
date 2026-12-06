@@ -44,8 +44,8 @@ jobs:
           mkdir -p tmp_extract project/game
           unzip -q release_zip/*.zip -d tmp_extract
 
-          # Знаходимо папку game усередині архіву (ігноруючи назву "dokidoki2 – копія")
-          GAME_SRC=$(find tmp_extract -maxdepth 3 -type d -name "game" | head -n 1)
+          # Шукаємо папку game на будь-якій глибині вкладеності
+          GAME_SRC=$(find tmp_extract -type d -name "game" | head -n 1)
           if [ -z "$GAME_SRC" ]; then
             echo "Помилка: папку game не знайдено в архіві релізу!"
             exit 1
@@ -53,13 +53,13 @@ jobs:
 
           cp -rf "$GAME_SRC/." project/game/
 
-          # Копіюємо папку characters, якщо вона є поруч із game
+          # Копіюємо папку characters, якщо вона лежить поруч із game
           PARENT_DIR=$(dirname "$GAME_SRC")
           if [ -d "$PARENT_DIR/characters" ]; then
             cp -rf "$PARENT_DIR/characters" project/
           fi
 
-          # Видаляємо старі .rpyc та cache з архіву, щоб Ren'Py скомпілював свіжі скрипти з репо
+          # Видаляємо старий скомпільований кеш
           find project/game -name "*.rpyc" -delete
           rm -rf project/game/cache
 
@@ -67,24 +67,23 @@ jobs:
           if [ -d "game" ]; then
             cp -rf game/. project/game/
           else
-            # Якщо .rpy лежать прямо в корені репозиторію
             find . -maxdepth 1 \( -name "*.rpy" -o -name "*.txt" -o -name "*.chr" -o -name "*.ttf" -o -name "*.otf" \) -exec cp -f {} project/game/ \;
           fi
 
       - name: Configure RAPT & generate keystore
         run: |
           cd renpy-6.99.12.4-sdk
+          export PYTHONHOME="$PWD/lib/linux-x86_64"
           export PYTHONPATH="$PWD:$PWD/lib/pythonlib2.7"
+          export LD_LIBRARY_PATH="$PWD/lib/linux-x86_64"
 
-          # Створюємо keystore заздалегідь, щоб RAPT не завис на питаннях у консолі
           keytool -genkey -v -keystore rapt/android.keystore \
             -alias android -keyalg RSA -keysize 2048 -validity 10000 \
             -storepass android -keypass android \
             -dname "CN=DDLC, OU=Mod, O=DDLC, L=Rivne, S=Rivne, C=UA"
 
-          yes | ./lib/linux-x86_64/python rapt/android.py installsdk || true
+          (yes || true) | ./lib/linux-x86_64/python rapt/android.py installsdk
 
-          # Дописуємо паролі підпису в project.properties
           cat << 'EOF' >> rapt/project.properties
           key.store=android.keystore
           key.alias=android
@@ -117,7 +116,9 @@ jobs:
       - name: Build Android APK
         run: |
           cd renpy-6.99.12.4-sdk
+          export PYTHONHOME="$PWD/lib/linux-x86_64"
           export PYTHONPATH="$PWD:$PWD/lib/pythonlib2.7"
+          export LD_LIBRARY_PATH="$PWD/lib/linux-x86_64"
           ./lib/linux-x86_64/python rapt/android.py build ../project release
 
       - name: Upload compiled APK
