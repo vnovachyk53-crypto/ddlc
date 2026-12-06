@@ -46,7 +46,7 @@ jobs:
 
           GAME_SRC=$(find tmp_extract -type d -name "game" | head -n 1)
           if [ -z "$GAME_SRC" ]; then
-            echo "Помилка: папку game не знайдено в архіві релізу!"
+            echo "Ошибка: папка game не найдена в архиве релиза!"
             exit 1
           fi
 
@@ -111,7 +111,7 @@ jobs:
             "permissions": ["VIBRATE"],
             "include_pil": false,
             "include_sqlite": false,
-            "layout": null,
+            "layout": "internal",
             "source": false
           }
           EOF
